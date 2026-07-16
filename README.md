@@ -3,9 +3,10 @@
 `media-backup` は、個人メディアの6本の `rclone sync` を tmux から一度に実行するための小さなGoプログラムです。
 
 ```bash
-go run ./cmd/media-backup
-go run ./cmd/media-backup --dry-run
-go run ./cmd/media-backup -c
+make build
+media-backup
+media-backup --dry-run
+media-backup -c
 ```
 
 通常実行では次を同時に開始します。
@@ -14,6 +15,8 @@ go run ./cmd/media-backup -c
 - Music -> Backup / NAS / S3 (`private-music-archive`)
 
 `-c` (`--current-window`) は、tmuxの現在のウィンドウが1ペインだけのとき、そのウィンドウをバックアップ表示として使います。指定しなければ、従来どおり新しい `media-backup` ウィンドウを作成します。
+
+`make build` は `~/.local/bin/media-backup` を作成します。`~/.local/bin` が `PATH` に入っていない場合は、フルパスで実行してください。
 
 ## Setup
 

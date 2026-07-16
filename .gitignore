@@ -1,0 +1,8 @@
+# Local configuration and ad-hoc builds
+/config.toml
+/media-backup
+*.test
+
+# Private, date-specific project notes; they are not repository documentation.
+/docs/discovery-2026-07-15.md
+/docs/design-proposal-2026-07-15.md

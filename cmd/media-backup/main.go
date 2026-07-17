@@ -417,10 +417,9 @@ func syncMusicNAS(cfg config, dryRun bool) error {
 }
 
 func buildCaseMap(musicRoot string) ([]caseMapEntry, error) {
-	artistRoot := filepath.Join(musicRoot, "Music")
-	dirs, err := os.ReadDir(artistRoot)
+	dirs, err := os.ReadDir(musicRoot)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", artistRoot, err)
+		return nil, fmt.Errorf("read %s: %w", musicRoot, err)
 	}
 	var names []string
 	for _, entry := range dirs {
@@ -443,8 +442,10 @@ func caseMapFromNames(names []string) []caseMapEntry {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			source := filepath.ToSlash(filepath.Join("Music", name))
-			entries = append(entries, caseMapEntry{Source: source, Stored: filepath.ToSlash(filepath.Join("conflicts", stableID(source)))})
+			source := filepath.ToSlash(name)
+			// Keep existing conflict directories stable after removing the Music level.
+			legacySource := filepath.ToSlash(filepath.Join("Music", name))
+			entries = append(entries, caseMapEntry{Source: source, Stored: filepath.ToSlash(filepath.Join("conflicts", stableID(legacySource)))})
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Source < entries[j].Source })

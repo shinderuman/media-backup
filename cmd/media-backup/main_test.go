@@ -11,11 +11,14 @@ func TestBuildCaseMap(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("entries = %d, want 2", len(entries))
 	}
-	if entries[0].Source != "Music/ABC" || entries[1].Source != "Music/Abc" {
+	if entries[0].Source != "ABC" || entries[1].Source != "Abc" {
 		t.Fatalf("unexpected entries: %#v", entries)
 	}
 	if entries[0].Stored == entries[1].Stored {
 		t.Fatalf("conflicting paths share storage: %#v", entries)
+	}
+	if entries[0].Stored != "conflicts/"+stableID("Music/ABC") {
+		t.Fatalf("existing conflict path changed: %#v", entries[0])
 	}
 }
 

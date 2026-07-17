@@ -3,7 +3,7 @@
 
 [sources]
 unknown_album = "/Volumes/2TB HDD/Unknown Album"
-music = "/Volumes/2TB HDD/Music"
+music = "/Volumes/2TB HDD/Music/Music"
 
 [destinations]
 backup = "/Volumes/Backup"
@@ -11,5 +11,5 @@ nas = "/Volumes/MOVIES"
 
 [s3]
 unknown_album = "unknown-album:unknown-album/"
-music = "unknown-album:private-music-archive/"
+music = "unknown-album:private-music-archive/Music/"
 storage_class = "DEEP_ARCHIVE"

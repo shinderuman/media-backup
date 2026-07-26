@@ -18,6 +18,9 @@ const (
 	appName     = "media-backup"
 	tmuxName    = "media-backup"
 	mapFileName = "case-map.json"
+
+	categoryMusic = "music"
+	categoryMovie = "movie" // "Unknown Album" 系ジョブに対応。ID は unknown-* を維持
 )
 
 type config struct {
@@ -31,8 +34,9 @@ type config struct {
 }
 
 type job struct {
-	ID   string
-	Name string
+	ID       string
+	Name     string
+	Category string
 }
 
 type caseMap struct {
@@ -69,6 +73,12 @@ func main() {
 	var currentWindow bool
 	flag.BoolVar(&currentWindow, "current-window", false, "use the current tmux window when it has one pane")
 	flag.BoolVar(&currentWindow, "c", false, "shorthand for --current-window")
+	var music bool
+	flag.BoolVar(&music, "music", false, "sync only Music")
+	flag.BoolVar(&music, "m", false, "shorthand for --music")
+	var movie bool
+	flag.BoolVar(&movie, "movie", false, "sync only Movie (Unknown Album)")
+	flag.BoolVar(&movie, "v", false, "shorthand for --movie")
 	flag.Parse()
 
 	if flag.NArg() != 0 {
@@ -80,7 +90,11 @@ func main() {
 		fatal(err.Error())
 	}
 
-	if err := launchTMUX(cfg, *dryRun, currentWindow); err != nil {
+	jobs := jobsFor(music, movie)
+	if len(jobs) == 0 {
+		fatal("no jobs selected")
+	}
+	if err := launchTMUX(cfg, *dryRun, currentWindow, jobs); err != nil {
 		fatal(err.Error())
 	}
 }
@@ -150,17 +164,41 @@ func loadConfig(path string) (config, error) {
 
 func allJobs() []job {
 	return []job{
-		{ID: "unknown-backup", Name: "Unknown Album -> Backup"},
-		{ID: "unknown-nas", Name: "Unknown Album -> NAS"},
-		{ID: "unknown-s3", Name: "Unknown Album -> S3"},
-		{ID: "music-backup", Name: "Music -> Backup"},
-		{ID: "music-nas", Name: "Music -> NAS"},
-		{ID: "music-s3", Name: "Music -> S3"},
+		{ID: "unknown-backup", Name: "Unknown Album -> Backup", Category: categoryMovie},
+		{ID: "unknown-nas", Name: "Unknown Album -> NAS", Category: categoryMovie},
+		{ID: "unknown-s3", Name: "Unknown Album -> S3", Category: categoryMovie},
+		{ID: "music-backup", Name: "Music -> Backup", Category: categoryMusic},
+		{ID: "music-nas", Name: "Music -> NAS", Category: categoryMusic},
+		{ID: "music-s3", Name: "Music -> S3", Category: categoryMusic},
 	}
 }
 
-func launchTMUX(cfg config, dryRun, currentWindow bool) error {
-	jobs := allJobs()
+func jobsFor(includeMusic, includeMovie bool) []job {
+	if includeMusic == includeMovie {
+		return allJobs()
+	}
+	want := categoryMovie
+	if includeMusic {
+		want = categoryMusic
+	}
+	var result []job
+	for _, current := range allJobs() {
+		if current.Category == want {
+			result = append(result, current)
+		}
+	}
+	return result
+}
+
+func launchOrderFor(n int) []int {
+	order := make([]int, n)
+	for i := 0; i < n; i++ {
+		order[i] = (i + 1) % n
+	}
+	return order
+}
+
+func launchTMUX(cfg config, dryRun, currentWindow bool, jobs []job) error {
 	target, attach, err := newTMUXWindow(currentWindow)
 	if err != nil {
 		return err
@@ -183,7 +221,7 @@ func launchTMUX(cfg config, dryRun, currentWindow bool) error {
 		return err
 	}
 
-	panes, err := groupedPanes(workPane)
+	panes, err := groupedPanes(workPane, len(jobs))
 	if err != nil {
 		return err
 	}
@@ -195,7 +233,7 @@ func launchTMUX(cfg config, dryRun, currentWindow bool) error {
 	if err != nil {
 		return err
 	}
-	launchOrder := []int{1, 2, 3, 4, 5, 0}
+	launchOrder := launchOrderFor(len(jobs))
 	for _, index := range launchOrder {
 		if index == 0 {
 			// In current-window mode this respawns the controller's own pane.
@@ -244,23 +282,30 @@ func addMonitorPane(target string) (workPane string, headerPane string, err erro
 	return workPane, headerPane, err
 }
 
-func groupedPanes(left string) ([]string, error) {
+func groupedPanes(left string, count int) ([]string, error) {
 	if left == "" {
 		return nil, errors.New("tmux did not create an initial pane")
 	}
-	right, err := splitPane(left, "-h", "-p", "50")
-	if err != nil {
-		return nil, err
+	switch count {
+	case 3:
+		return splitColumn(left)
+	case 6:
+		right, err := splitPane(left, "-h", "-p", "50")
+		if err != nil {
+			return nil, err
+		}
+		leftPanes, err := splitColumn(left)
+		if err != nil {
+			return nil, err
+		}
+		rightPanes, err := splitColumn(right)
+		if err != nil {
+			return nil, err
+		}
+		return append(leftPanes, rightPanes...), nil
+	default:
+		return nil, fmt.Errorf("unsupported pane count %d (want 3 or 6)", count)
 	}
-	leftPanes, err := splitColumn(left)
-	if err != nil {
-		return nil, err
-	}
-	rightPanes, err := splitColumn(right)
-	if err != nil {
-		return nil, err
-	}
-	return append(leftPanes, rightPanes...), nil
 }
 
 func splitColumn(top string) ([]string, error) {

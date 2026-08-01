@@ -49,7 +49,7 @@
       </div>
       <div class="run-actions">
         <button id="review-button" class="button button-primary" type="button">実行内容を確認</button>
-        <button id="stop-button" class="button button-danger" type="button" disabled>実行中のジョブを停止</button>
+        <button id="stop-button" class="button button-danger" type="button" disabled>全ジョブを停止</button>
         <p id="action-error" class="inline-error" role="alert"></p>
       </div>
     </section>
@@ -97,7 +97,7 @@
     <form method="dialog">
       <div class="modal-heading"><div><p id="job-modal-category" class="eyebrow"></p><h2 id="job-modal-title">ジョブ詳細</h2></div><button class="icon-button" value="cancel" aria-label="閉じる">×</button></div>
       <div id="job-modal-metrics" class="job-modal-metrics"></div>
-      <div class="log-heading"><span>LOG</span><button id="refresh-log" class="text-button" type="button">更新</button></div>
+      <div class="log-heading"><span>LOG</span><div class="log-actions"><button id="stop-job-button" class="text-button text-button-danger" type="button" hidden>このジョブを停止</button><button id="refresh-log" class="text-button" type="button">更新</button></div></div>
       <pre id="job-log" class="job-log">ログはまだありません。</pre>
     </form>
   </dialog>
@@ -121,15 +121,18 @@
   </dialog>
 
   <template id="job-card-template">
-    <button class="job-card" type="button">
-      <div class="job-card-top"><span class="job-category"></span><span class="status-badge"></span></div>
-      <h3 class="job-name"></h3>
-      <p class="job-destination"></p>
-      <div class="progress-track"><span class="progress-fill"></span></div>
-      <div class="job-percent"></div>
-      <dl class="job-metrics"><div><dt>転送量</dt><dd class="metric-transfer"></dd></div><div><dt>速度</dt><dd class="metric-speed"></dd></div><div><dt>ETA</dt><dd class="metric-eta"></dd></div><div><dt>経過</dt><dd class="metric-elapsed"></dd></div></dl>
-      <p class="job-error"></p>
-    </button>
+    <article class="job-card">
+      <button class="job-open" type="button">
+        <div class="job-card-top"><span class="job-category"></span><span class="status-badge"></span></div>
+        <h3 class="job-name"></h3>
+        <p class="job-destination"></p>
+        <div class="progress-track"><span class="progress-fill"></span></div>
+        <div class="job-percent"></div>
+        <dl class="job-metrics"><div><dt>転送量</dt><dd class="metric-transfer"></dd></div><div><dt>速度</dt><dd class="metric-speed"></dd></div><div><dt>ETA</dt><dd class="metric-eta"></dd></div><div><dt>経過</dt><dd class="metric-elapsed"></dd></div></dl>
+        <p class="job-error"></p>
+      </button>
+      <button class="job-stop" type="button" hidden>このジョブを停止</button>
+    </article>
   </template>
 </body>
 </html>

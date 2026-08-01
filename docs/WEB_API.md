@@ -8,6 +8,7 @@
 - `GET /api/events`: `snapshot`イベントを送るSSE。接続直後と状態変更時、実行中は1秒ごとに送る
 - `POST /api/runs`: `{"categories":["music","movie"],"mode":"dry-run"}`または`mode:"sync"`
 - `POST /api/runs/stop`: 実行中の全ジョブを停止し、終了まで待つ
+- `POST /api/runs/{run}/jobs/{job}/stop`: 指定した実行中ジョブだけを停止し、そのジョブの終了まで待つ
 - `GET /api/runs/{run}/jobs/{job}/log`: 既知run/jobのログ。パスは受け取らない
 - `GET /api/settings`: 安全な設定項目を返す
 - `PUT /api/settings`: 安全な設定項目を検証して原子的に保存する。実行中は拒否する

@@ -119,6 +119,48 @@ func TestManagerStop(t *testing.T) {
 	}
 }
 
+func TestManagerStopJob(t *testing.T) {
+	runner := &fakeRunner{release: make(chan struct{})}
+	manager := newTestManager(t, runner)
+	if err := manager.Start(StartRequest{Categories: []string{backup.CategoryMovie}, Mode: "sync"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		runner.mu.Lock()
+		defer runner.mu.Unlock()
+		return len(runner.started) == 3
+	})
+	runID := manager.Snapshot().Current.ID
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := manager.StopJob(ctx, runID, "unknown-nas"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := manager.Snapshot()
+	if !snapshot.Running {
+		t.Fatal("run ended after stopping only one job")
+	}
+	for _, job := range snapshot.Current.Jobs {
+		if job.ID == "unknown-nas" && job.Status != StatusStopped {
+			t.Fatalf("stopped job status = %q", job.Status)
+		}
+		if job.ID != "unknown-nas" && job.Category == backup.CategoryMovie && job.Status != StatusRunning {
+			t.Fatalf("other job %q status = %q", job.ID, job.Status)
+		}
+	}
+	if err := manager.StopJob(ctx, runID, "unknown-nas"); err == nil {
+		t.Fatal("completed job stop accepted")
+	}
+	if err := manager.StopJob(ctx, "old-run", "unknown-backup"); err == nil {
+		t.Fatal("stale run stop accepted")
+	}
+	close(runner.release)
+	waitFor(t, func() bool { return !manager.Snapshot().Running })
+	if manager.Snapshot().Current.Status != StatusStopped {
+		t.Fatalf("run status = %q", manager.Snapshot().Current.Status)
+	}
+}
+
 func TestManagerShutdown(t *testing.T) {
 	runner := &fakeRunner{release: make(chan struct{})}
 	manager := newTestManager(t, runner)

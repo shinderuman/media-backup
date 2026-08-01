@@ -1,4 +1,4 @@
-import { formatBytes, formatDuration, resultSummary, statusLabels } from "./model.mjs";
+import { canStopJob, controlsForSnapshot, formatBytes, formatDuration, resultSummary, statusLabels } from "./model.mjs";
 
 const fallbackJobs = [
   { id: "unknown-backup", name: "Unknown Album → Backup", category: "movie", destination: "Backup / Unknown Album" },
@@ -28,6 +28,7 @@ const elements = {
   jobModalMetrics: document.querySelector("#job-modal-metrics"),
   jobLog: document.querySelector("#job-log"),
   refreshLog: document.querySelector("#refresh-log"),
+  stopJob: document.querySelector("#stop-job-button"),
   settingsButton: document.querySelector("#settings-button"),
   settingsDialog: document.querySelector("#settings-dialog"),
   settingsForm: document.querySelector("#settings-form"),
@@ -37,6 +38,7 @@ const elements = {
 
 let snapshot = { ready: false, running: false, current: null, history: [] };
 let activeLog = null;
+let activeJob = null;
 let logTimer = null;
 
 async function api(path, options = {}) {
@@ -90,7 +92,10 @@ function render() {
     const error = card.querySelector(".job-error");
     error.textContent = job.error || "";
     error.hidden = !job.error;
-    card.addEventListener("click", () => openJob(job, run));
+    card.querySelector(".job-open").addEventListener("click", () => openJob(job, run));
+    const stopButton = card.querySelector(".job-stop");
+    stopButton.hidden = !canStopJob(snapshot, job);
+    stopButton.addEventListener("click", () => stopJob(run, job));
     elements.jobs.append(card);
   }
 
@@ -103,9 +108,11 @@ function render() {
   document.querySelector("#overall-elapsed").textContent = elapsed === null ? "—" : formatDuration(elapsed);
   document.querySelector("#overall-result").textContent = resultSummary(run);
 
-  elements.stop.disabled = !snapshot.running;
-  elements.review.disabled = snapshot.running;
-  elements.settingsButton.disabled = snapshot.running;
+  const controls = controlsForSnapshot(snapshot);
+  elements.stop.disabled = !controls.canStopAll;
+  elements.review.disabled = !controls.canStart;
+  elements.settingsButton.disabled = !controls.canChangeSettings;
+  updateActiveJobControl();
   renderHistory();
 }
 
@@ -129,7 +136,7 @@ function renderHistory() {
     detail.textContent = `${statusLabels[run.status] || run.status} · ${resultSummary(run)}`;
     item.append(title, detail);
     item.addEventListener("click", () => {
-	  if (snapshot.running) return;
+      if (snapshot.running) return;
       snapshot.current = run;
       render();
     }, { once: true });
@@ -187,16 +194,47 @@ async function stopRun() {
   }
 }
 
+async function stopJob(run, job) {
+  if (!run || !canStopJob(snapshot, job)) return;
+  if (!window.confirm(`「${job.name}」だけを停止します。ほかのジョブは継続します。続行しますか？`)) return;
+  elements.actionError.textContent = "";
+  try {
+    snapshot = await api(`/runs/${encodeURIComponent(run.id)}/jobs/${encodeURIComponent(job.id)}/stop`, { method: "POST" });
+    render();
+  } catch (error) {
+    await refreshStatus();
+    const currentJob = snapshot.current?.id === run.id
+      ? snapshot.current.jobs.find((candidate) => candidate.id === job.id)
+      : null;
+    if (canStopJob(snapshot, currentJob)) elements.actionError.textContent = error.message;
+  }
+}
+
 function openJob(job, run) {
   elements.jobModalCategory.textContent = `${job.category === "music" ? "MUSIC" : "MOVIE"} · ${statusLabels[job.status] || job.status}`;
   elements.jobModalTitle.textContent = job.name;
   elements.jobModalMetrics.textContent = `${job.progress || 0}% · ${formatBytes(job.transferred_bytes)} · ${formatBytes(job.speed_bytes_per_second, true)} · 経過 ${formatDuration(job.elapsed_seconds || 0)}`;
   activeLog = run && job.log_available ? { run: run.id, job: job.id } : null;
+  activeJob = run ? { run: run.id, job: job.id } : null;
+  updateActiveJobControl();
   elements.jobLog.textContent = activeLog ? "ログを読み込み中…" : "ログはまだありません。";
   elements.jobDialog.showModal();
   refreshLog();
   clearInterval(logTimer);
   if (job.status === "running") logTimer = setInterval(refreshLog, 1000);
+}
+
+function updateActiveJobControl() {
+  const currentJob = activeJob && snapshot.current?.id === activeJob.run
+    ? snapshot.current.jobs.find((job) => job.id === activeJob.job)
+    : null;
+  elements.stopJob.hidden = !canStopJob(snapshot, currentJob);
+}
+
+async function stopActiveJob() {
+  if (!activeJob || snapshot.current?.id !== activeJob.run) return;
+  const job = snapshot.current.jobs.find((candidate) => candidate.id === activeJob.job);
+  if (job) await stopJob(snapshot.current, job);
 }
 
 async function refreshLog() {
@@ -237,6 +275,7 @@ async function saveSettings(event) {
 
 function connectEvents() {
   const source = new EventSource("./api/events");
+  source.onopen = refreshStatus;
   source.addEventListener("snapshot", (event) => {
     snapshot = JSON.parse(event.data);
     elements.connection.textContent = "接続済み";
@@ -249,6 +288,18 @@ function connectEvents() {
   };
 }
 
+async function refreshStatus() {
+  try {
+    snapshot = await api("/status", { cache: "no-store" });
+    elements.connection.textContent = "接続済み";
+    elements.connection.dataset.state = "connected";
+    render();
+  } catch {
+    elements.connection.textContent = "再接続中";
+    elements.connection.dataset.state = "connecting";
+  }
+}
+
 document.querySelectorAll('input[name="run-mode"]').forEach((input) => input.addEventListener("change", updateModeWarning));
 elements.review.addEventListener("click", openReview);
 elements.start.addEventListener("click", startRun);
@@ -256,8 +307,11 @@ elements.stop.addEventListener("click", stopRun);
 elements.settingsButton.addEventListener("click", openSettings);
 elements.settingsForm.addEventListener("submit", saveSettings);
 elements.refreshLog.addEventListener("click", refreshLog);
-elements.jobDialog.addEventListener("close", () => { clearInterval(logTimer); activeLog = null; });
+elements.stopJob.addEventListener("click", stopActiveJob);
+elements.jobDialog.addEventListener("close", () => { clearInterval(logTimer); activeLog = null; activeJob = null; });
 
 updateModeWarning();
 render();
+refreshStatus();
 connectEvents();
+setInterval(refreshStatus, 5000);

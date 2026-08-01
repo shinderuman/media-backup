@@ -23,19 +23,27 @@ import (
 )
 
 type fakeRuns struct {
-	mu       sync.Mutex
-	snapshot runmanager.Snapshot
-	request  runmanager.StartRequest
-	startErr error
-	stopErr  error
-	changed  chan struct{}
+	mu         sync.Mutex
+	snapshot   runmanager.Snapshot
+	request    runmanager.StartRequest
+	startErr   error
+	stopErr    error
+	stopJobErr error
+	stoppedRun string
+	stoppedJob string
+	changed    chan struct{}
 }
 
 func (runs *fakeRuns) Start(request runmanager.StartRequest) error {
 	runs.request = request
 	return runs.startErr
 }
-func (runs *fakeRuns) Stop(context.Context) error    { return runs.stopErr }
+func (runs *fakeRuns) Stop(context.Context) error { return runs.stopErr }
+func (runs *fakeRuns) StopJob(_ context.Context, run, job string) error {
+	runs.stoppedRun = run
+	runs.stoppedJob = job
+	return runs.stopJobErr
+}
 func (runs *fakeRuns) Snapshot() runmanager.Snapshot { return runs.snapshot }
 func (runs *fakeRuns) Running() bool                 { return runs.snapshot.Running }
 func (runs *fakeRuns) Changes() <-chan struct{}      { return runs.changed }
@@ -98,6 +106,10 @@ func TestStatusAndControls(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("stop = %d %s", response.Code, response.Body.String())
 	}
+	response = request(t, handler, http.MethodPost, "/api/runs/run-1/jobs/job-1/stop", nil)
+	if response.Code != http.StatusOK || runs.stoppedRun != "run-1" || runs.stoppedJob != "job-1" {
+		t.Fatalf("stop job = %d %s (%q, %q)", response.Code, response.Body.String(), runs.stoppedRun, runs.stoppedJob)
+	}
 }
 
 func TestStructuredErrors(t *testing.T) {
@@ -111,6 +123,11 @@ func TestStructuredErrors(t *testing.T) {
 	response = request(t, handler, http.MethodPost, "/api/runs", map[string]any{"mode": "dry-run", "unknown": true})
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("invalid = %d", response.Code)
+	}
+	runs.stopJobErr = errors.New("inactive")
+	response = request(t, handler, http.MethodPost, "/api/runs/run-1/jobs/job-1/stop", nil)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "stop_job_failed") {
+		t.Fatalf("stop job = %d %s", response.Code, response.Body.String())
 	}
 }
 

@@ -22,6 +22,7 @@ const requestBodyLimit = 1 << 20
 type Runs interface {
 	Start(runmanager.StartRequest) error
 	Stop(context.Context) error
+	StopJob(context.Context, string, string) error
 	Snapshot() runmanager.Snapshot
 	Log(string, string) ([]byte, error)
 	Changes() <-chan struct{}
@@ -107,6 +108,7 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/events", server.events)
 	mux.HandleFunc("POST /api/runs", server.start)
 	mux.HandleFunc("POST /api/runs/stop", server.stop)
+	mux.HandleFunc("POST /api/runs/{run}/jobs/{job}/stop", server.stopJob)
 	mux.HandleFunc("GET /api/runs/{run}/jobs/{job}/log", server.log)
 	mux.HandleFunc("GET /api/settings", server.getSettings)
 	mux.HandleFunc("PUT /api/settings", server.putSettings)
@@ -143,6 +145,20 @@ func (server *Server) stop(writer http.ResponseWriter, _ *http.Request) {
 			status = http.StatusGatewayTimeout
 		}
 		writeError(writer, status, "stop_failed", err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, server.config.Runs.Snapshot())
+}
+
+func (server *Server) stopJob(writer http.ResponseWriter, request *http.Request) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := server.config.Runs.StopJob(ctx, request.PathValue("run"), request.PathValue("job")); err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		writeError(writer, status, "stop_job_failed", err)
 		return
 	}
 	writeJSON(writer, http.StatusOK, server.config.Runs.Snapshot())

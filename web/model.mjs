@@ -43,3 +43,12 @@ export function resultSummary(run) {
   if (stopped) return `${stopped}件停止 / ${success}件成功`;
   return `${success}件成功`;
 }
+
+export function controlsForSnapshot(snapshot) {
+  const running = snapshot?.running === true;
+  return { canStart: !running, canStopAll: running, canChangeSettings: !running };
+}
+
+export function canStopJob(snapshot, job) {
+  return snapshot?.running === true && (job?.status === "queued" || job?.status === "running");
+}

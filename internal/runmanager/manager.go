@@ -78,12 +78,14 @@ type Manager struct {
 	now      func() time.Time
 	sequence atomic.Uint64
 
-	mu      sync.Mutex
-	current *Run
-	runs    []Run
-	cancel  context.CancelFunc
-	done    chan struct{}
-	changed chan struct{}
+	mu         sync.Mutex
+	current    *Run
+	runs       []Run
+	cancel     context.CancelFunc
+	done       chan struct{}
+	jobCancels map[string]context.CancelFunc
+	jobDone    map[string]chan struct{}
+	changed    chan struct{}
 }
 
 func New(settings func() (config.Settings, error), runner JobRunner, logs string, history HistoryStore) (*Manager, error) {
@@ -130,25 +132,37 @@ func (manager *Manager) Start(request StartRequest) error {
 		return errors.New("a backup run is already active")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	jobContexts := make(map[string]context.Context, len(selected))
+	jobCancels := make(map[string]context.CancelFunc, len(selected))
+	jobDone := make(map[string]chan struct{}, len(selected))
+	for _, job := range selected {
+		jobCtx, jobCancel := context.WithCancel(ctx)
+		jobContexts[job.ID] = jobCtx
+		jobCancels[job.ID] = jobCancel
+		jobDone[job.ID] = make(chan struct{})
+	}
 	manager.current = &Run{ID: runID, Mode: request.Mode, Categories: append([]string(nil), request.Categories...), Status: StatusRunning, StartedAt: now, Jobs: jobs}
 	manager.cancel = cancel
 	manager.done = make(chan struct{})
+	manager.jobCancels = jobCancels
+	manager.jobDone = jobDone
 	done := manager.done
 	manager.notifyLocked()
 	manager.mu.Unlock()
 
-	go manager.run(ctx, settings, selected, request.Mode == "dry-run", done)
+	go manager.run(settings, selected, request.Mode == "dry-run", done, jobContexts, jobDone)
 	return nil
 }
 
-func (manager *Manager) run(ctx context.Context, settings config.Settings, selected []backup.Job, dryRun bool, done chan struct{}) {
+func (manager *Manager) run(settings config.Settings, selected []backup.Job, dryRun bool, done chan struct{}, jobContexts map[string]context.Context, jobDone map[string]chan struct{}) {
 	var group sync.WaitGroup
 	for _, job := range selected {
 		job := job
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			manager.runJob(ctx, settings, job, dryRun)
+			defer close(jobDone[job.ID])
+			manager.runJob(jobContexts[job.ID], settings, job, dryRun)
 		}()
 	}
 	group.Wait()
@@ -172,6 +186,8 @@ func (manager *Manager) run(ctx context.Context, settings config.Settings, selec
 		manager.runs = manager.runs[:50]
 	}
 	manager.cancel = nil
+	manager.jobCancels = nil
+	manager.jobDone = nil
 	runs := append([]Run(nil), manager.runs...)
 	_ = manager.history.Save(runs)
 	close(done)
@@ -246,6 +262,38 @@ func (manager *Manager) Stop(ctx context.Context) error {
 	cancel := manager.cancel
 	done := manager.done
 	manager.mu.Unlock()
+	cancel()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (manager *Manager) StopJob(ctx context.Context, runID, jobID string) error {
+	manager.mu.Lock()
+	if manager.current == nil || manager.current.Status != StatusRunning || manager.current.ID != runID {
+		manager.mu.Unlock()
+		return errors.New("requested backup run is not active")
+	}
+	var status Status
+	found := false
+	for _, job := range manager.current.Jobs {
+		if job.ID == jobID {
+			status = job.Status
+			found = true
+			break
+		}
+	}
+	cancel, cancelFound := manager.jobCancels[jobID]
+	done, doneFound := manager.jobDone[jobID]
+	if !found || !cancelFound || !doneFound || (status != StatusQueued && status != StatusRunning) {
+		manager.mu.Unlock()
+		return errors.New("requested job is not active")
+	}
+	manager.mu.Unlock()
+
 	cancel()
 	select {
 	case <-done:

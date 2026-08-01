@@ -1,6 +1,7 @@
 # Local configuration and ad-hoc builds
 /config.toml
 /media-backup
+/bin/
 *.test
 
 # Private, date-specific project notes; they are not repository documentation.

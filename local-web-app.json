@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "media-backup",
+  "name": "Media Backup",
+  "web_root": "web",
+  "backend": {
+    "executable": "bin/media-backup",
+    "args": [],
+    "shutdown_timeout_seconds": 30
+  }
+}

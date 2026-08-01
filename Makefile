@@ -1,13 +1,95 @@
-BINDIR ?= $(HOME)/.local/bin
-BINARY := $(BINDIR)/media-backup
-.DEFAULT_GOAL := build
+.DEFAULT_GOAL := install
 
-.PHONY: build test
+GO ?= go
+INSTALL ?= install
+OPEN ?= open
+CURL ?= curl
+PREFIX ?= $(HOME)/.local
+BINDIR ?= $(PREFIX)/bin
+BUILD_DIR ?= bin
+SERVER_DIR ?= $(abspath ../local-web-app-server)
+APPS_DIR ?= $(HOME)/Library/Application Support/LocalWebAppServer/apps
+APP_DIR ?= $(APPS_DIR)/media-backup
+SERVER_URL ?= http://127.0.0.1:8766
+SERVER_LISTEN ?= 0.0.0.0:8766
+
+BINARY := media-backup
+PACKAGE := ./cmd/media-backup
+SERVER_BINARY := $(BINDIR)/local-web-app-server
+APP_URL := $(SERVER_URL)/apps/media-backup/
+WEB_FILES := web/index.html web/styles.css web/app.js web/model.mjs web/favicon.svg
+
+.PHONY: all build install dependencies doctor install-server install-app start run open stop test check clean
+
+all: install
 
 build:
-	mkdir -p "$(BINDIR)"
-	go build -o "$(BINARY)" ./cmd/media-backup
+	mkdir -p "$(BUILD_DIR)"
+	$(GO) build -trimpath -o "$(BUILD_DIR)/$(BINARY)" $(PACKAGE)
+
+install: dependencies install-server install-app start
+
+dependencies:
+	@command -v rclone >/dev/null 2>&1 || { echo "rclone is required" >&2; exit 1; }
+
+doctor:
+	@command -v rclone
+	@rclone version
+	@test -x "$(SERVER_BINARY)"
+	@"$(CURL)" -fsS "$(APP_URL)api/status"
+
+install-server:
+	$(MAKE) -C "$(SERVER_DIR)" install PREFIX="$(PREFIX)"
+
+install-app: build
+	$(INSTALL) -d "$(APP_DIR)/bin" "$(APP_DIR)/web"
+	$(INSTALL) -m 0755 "$(BUILD_DIR)/$(BINARY)" "$(APP_DIR)/bin/$(BINARY)"
+	$(INSTALL) -m 0644 local-web-app.json "$(APP_DIR)/local-web-app.json"
+	$(INSTALL) -m 0644 $(WEB_FILES) "$(APP_DIR)/web"
+
+start: stop
+	@nohup "$(SERVER_BINARY)" --listen "$(SERVER_LISTEN)" >/dev/null 2>&1 &
+	@attempt=0; \
+	while ! "$(CURL)" -fsS "$(APP_URL)api/status" >/dev/null 2>&1; do \
+		attempt=$$((attempt + 1)); \
+		if [ $$attempt -ge 100 ]; then \
+			echo "Media Backup Web backend did not become ready: $(APP_URL)" >&2; \
+			exit 1; \
+		fi; \
+		sleep 0.1; \
+	done
+	@$(OPEN) "$(APP_URL)"
+	@echo "Media Backup: $(APP_URL)"
+
+run: start
+
+open:
+	@$(OPEN) "$(APP_URL)"
+
+stop:
+	@"$(SERVER_BINARY)" --stop
+	@attempt=0; \
+	while "$(CURL)" -fsS "$(SERVER_URL)/_local/health" >/dev/null 2>&1; do \
+		attempt=$$((attempt + 1)); \
+		if [ $$attempt -ge 300 ]; then \
+			echo "Local Web App Server did not stop" >&2; \
+			exit 1; \
+		fi; \
+		sleep 0.1; \
+	done
 
 test:
-	go test ./...
-	go vet ./...
+	$(GO) test ./...
+	node --test web/*.test.mjs
+
+check:
+	gofmt -w .
+	$(GO) test ./...
+	$(GO) test -race ./...
+	$(GO) vet ./...
+	$(GO) build ./...
+	node --test web/*.test.mjs
+	node --check web/app.js
+
+clean:
+	rm -rf "$(BUILD_DIR)"

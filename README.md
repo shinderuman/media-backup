@@ -1,39 +1,81 @@
-# media-backup
+# Media Backup
 
-`media-backup` は、個人メディアの6本の `rclone sync` を tmux から一度に実行するための小さなGoプログラムです。
+Media Backupは、Mac上のローカルWeb UIから6本の`rclone sync`を監視・実行するアプリケーションです。ブラウザは開始操作、進捗、ログ、履歴、設定を表示し、rcloneはLocal Web App Serverが起動したGoバックエンド上でのみ動作します。
 
-```bash
-make build
-media-backup                  # Music と Movie の両方
-media-backup --dry-run
-media-backup -c               # 現在の tmux ウィンドウを使う
-media-backup --music          # Music だけ（短縮形 -m）
-media-backup --movie          # Movie だけ（短縮形 -v）
-```
+通常構成では次の6ジョブを並行実行します。
 
-通常実行では次を同時に開始します。
+- Unknown Album → Backup / NAS / S3
+- Music → Backup / NAS / S3
 
-- Unknown Album -> Backup / NAS / S3 (`unknown-album`)
-- Music -> Backup / NAS / S3 (`private-music-archive`)
+Musicだけ、Movie（Unknown Album）だけ、または両方を選べます。Dry runも正式な実行モードです。
 
-`-c` (`--current-window`) は、tmuxの現在のウィンドウが1ペインだけのとき、そのウィンドウをバックアップ表示として使います。指定しなければ、従来どおり新しい `media-backup` ウィンドウを作成します。
+## 重要な同期特性
 
-`--music` と `--movie`（短縮形 `-m` / `-v`）で同期するカテゴリを絞ります。どちらも指定しないか両方指定すると両カテゴリを実行し、どちらか一方だけ指定するとそのカテゴリだけを実行します（Music は `music-*`、Movie は `unknown-*` の3ジョブ）。
+すべての保存先は`rclone sync --size-only`による完全ミラーです。通常同期では、ソース側の削除・上書きが同期先へ伝播します。S3への転送・削除・一覧取得には利用料金が発生する場合があります。
 
-`make build` は `~/.local/bin/media-backup` を作成します。`~/.local/bin` が `PATH` に入っていない場合は、フルパスで実行してください。
+既存の`.DS_Store`と`.tmp.driveupload/`除外を維持します。ローカルとS3のMusicはケース対応、NASのMusicはケース非対応として扱います。NASではケースだけが異なるアーティストを`Music/conflicts/`へ分離し、その他を`Music/mirror/`へ同期して`case-map.json`を保持します。
 
-## Setup
+## 必要環境
 
-```bash
+- macOS
+- Go 1.26系
+- Node.js（Web資産のテストのみ）
+- rclone 1.68系以降
+- Google ChromeまたはMicrosoft Edge
+- 同じ親ディレクトリの`local-web-app-server`リポジトリ
+
+## 設定
+
+```sh
 mkdir -p "$HOME/Library/Application Support/media-backup"
 cp config.toml.example "$HOME/Library/Application Support/media-backup/config.toml"
 ```
 
-`config.toml` はGit管理しません。rcloneの認証情報もこのリポジトリへ保存しません。
+設定ファイルにはソース、保存先、rclone remote/path、S3 storage classだけを保存します。rclone認証情報はrclone自身の設定に置き、Media Backupの設定、APIレスポンス、ログ、Gitへ複製しません。
 
-tmux内では、既定で7ペインのダッシュボードを作ります。上部は `htop`（未導入時は `top`）、下部は6本の同期ジョブです。`--music` または `--movie` でカテゴリを絞るとジョブは3本になり、ペイン数は4（モニタ1 + ジョブ3）になります。tmux外では専用セッションを作成して接続します。
+## インストールと起動
 
-MusicのローカルディスクとS3では `--local-case-sensitive` を使います。NASのMusicはケース非対応のため、ケースだけが異なるアーティストディレクトリを `conflicts/` へ分離し、対応表を `case-map.json` に保存します。その他のMusicデータは `mirror/` に通常同期します。
+```sh
+make
+```
+
+`make`はバックエンドとWeb資産を`~/Library/Application Support/LocalWebAppServer/apps/media-backup`へ登録し、Local Web App Serverを`0.0.0.0:8766`で再起動してブラウザを開きます。
+
+ローカルURL:
+
+```text
+http://127.0.0.1:8766/apps/media-backup/
+```
+
+信頼済みLAN内のChrome/Edgeからは`http://<サーバーMacのLAN IP>:8766/apps/media-backup/`を使用します。TLSとHTTP認証はないため、インターネット公開やルーターのポート転送は行わないでください。ループバック限定にする場合は`make SERVER_LISTEN=127.0.0.1:8766`を使用します。
+
+開発用ターゲット:
+
+```sh
+make build
+make test
+make check
+make install
+make doctor
+make open
+make stop
+```
+
+## 実行と停止
+
+ページ表示や再読み込みだけでは同期を開始しません。開始APIは`dry-run`と`sync`を別のmode値として受け、同時に1回だけ実行できます。ブラウザを閉じても実行は継続し、再接続時に状態を復元します。
+
+停止操作は、実行中の各rcloneプロセスグループへSIGINTを送り、最大10秒待って終了しない場合だけSIGKILLへ移行します。停止までに反映された部分状態は同期先に残ります。次回実行は改めて完全ミラーを計算します。
+
+Local Web App Server終了時はバックエンドも終了シグナルを受け、全rcloneジョブを同じ停止手順で終了してから停止します。子プロセスを意図的に孤児化しません。
+
+## 保存場所
+
+- 設定: `~/Library/Application Support/media-backup/config.toml`
+- 履歴: `~/Library/Application Support/media-backup/history.json`
+- ジョブログ: `~/Library/Logs/media-backup/runs/<run-id>/<job-id>.log`
+
+履歴は直近50回について開始・終了時刻、実行モード、対象カテゴリ、各ジョブ結果、ログ参照を保持します。
 
 ## License
 

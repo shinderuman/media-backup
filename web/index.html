@@ -29,13 +29,13 @@
       <div class="control-copy">
         <p class="eyebrow">BACKUP RUN</p>
         <h2 id="run-heading">同期対象と実行モード</h2>
-        <p>選択したカテゴリを Backup・NAS・S3 の3先へ同時に同期します。</p>
+        <p>カテゴリ単位または6ジョブのトグルから同期対象を選択します。</p>
       </div>
       <div class="selectors">
         <fieldset class="choice-group">
           <legend>カテゴリ</legend>
-          <label class="choice"><input id="category-music" type="checkbox" checked><span>Music</span></label>
-          <label class="choice"><input id="category-movie" type="checkbox" checked><span>Movie</span></label>
+          <label class="choice"><input id="category-music" data-label="Music" type="checkbox" checked><span>Music 3/3</span></label>
+          <label class="choice"><input id="category-movie" data-label="Movie" type="checkbox" checked><span>Movie 3/3</span></label>
         </fieldset>
         <fieldset class="choice-group mode-group">
           <legend>実行モード</legend>
@@ -68,7 +68,7 @@
           <p class="eyebrow">LIVE STATUS</p>
           <h2 id="jobs-heading">6ジョブ</h2>
         </div>
-        <p>カードを選択するとログを表示します。</p>
+        <p>トグルで同期対象を選び、カード本体でログを表示します。</p>
       </div>
       <div id="jobs-grid" class="jobs-grid"></div>
     </section>
@@ -131,6 +131,7 @@
         <dl class="job-metrics"><div><dt>転送量</dt><dd class="metric-transfer"></dd></div><div><dt>速度</dt><dd class="metric-speed"></dd></div><div><dt>ETA</dt><dd class="metric-eta"></dd></div><div><dt>経過</dt><dd class="metric-elapsed"></dd></div></dl>
         <p class="job-error"></p>
       </button>
+      <button class="job-selection" type="button" role="switch" aria-checked="true"><span class="job-selection-label">同期対象</span><span class="job-selection-track" aria-hidden="true"><span></span></span></button>
       <button class="job-stop" type="button" hidden>このジョブを停止</button>
     </article>
   </template>

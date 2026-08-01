@@ -15,20 +15,22 @@ func TestJobsAndSelection(t *testing.T) {
 	if got := len(Jobs(testSettings())); got != 6 {
 		t.Fatalf("Jobs() count = %d", got)
 	}
-	selected, err := SelectedJobs(testSettings(), []string{CategoryMusic})
-	if err != nil || len(selected) != 3 {
+	selected, err := SelectedJobs(testSettings(), []string{"music-nas"})
+	if err != nil || len(selected) != 1 || selected[0].ID != "music-nas" {
 		t.Fatalf("SelectedJobs() = %#v, %v", selected, err)
 	}
-	for _, job := range selected {
-		if job.Category != CategoryMusic {
-			t.Fatalf("selected job = %#v", job)
-		}
+	selected, err = SelectedJobs(testSettings(), []string{"music-s3", "unknown-backup"})
+	if err != nil || len(selected) != 2 || selected[0].ID != "unknown-backup" || selected[1].ID != "music-s3" {
+		t.Fatalf("canonical SelectedJobs() = %#v, %v", selected, err)
 	}
 	if _, err := SelectedJobs(testSettings(), nil); err == nil {
-		t.Fatal("empty categories accepted")
+		t.Fatal("empty jobs accepted")
 	}
 	if _, err := SelectedJobs(testSettings(), []string{"other"}); err == nil {
-		t.Fatal("unknown category accepted")
+		t.Fatal("unknown job accepted")
+	}
+	if _, err := SelectedJobs(testSettings(), []string{"music-nas", "music-nas"}); err == nil {
+		t.Fatal("duplicate job accepted")
 	}
 }
 

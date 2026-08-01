@@ -6,7 +6,7 @@
 
 - `GET /api/status`: 現在のrun、常に6件のジョブ状態、直近50件の履歴
 - `GET /api/events`: `snapshot`イベントを送るSSE。接続直後と状態変更時、実行中は1秒ごとに送る
-- `POST /api/runs`: `{"categories":["music","movie"],"mode":"dry-run"}`または`mode:"sync"`
+- `POST /api/runs`: `{"jobs":["unknown-backup","music-nas"],"mode":"dry-run"}`または`mode:"sync"`。1件以上の定義済みジョブIDを受ける
 - `POST /api/runs/stop`: 実行中の全ジョブを停止し、終了まで待つ
 - `POST /api/runs/{run}/jobs/{job}/stop`: 指定した実行中ジョブだけを停止し、そのジョブの終了まで待つ
 - `GET /api/runs/{run}/jobs/{job}/log`: 既知run/jobのログ。パスは受け取らない

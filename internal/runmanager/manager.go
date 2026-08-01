@@ -29,8 +29,8 @@ const (
 )
 
 type StartRequest struct {
-	Categories []string `json:"categories"`
-	Mode       string   `json:"mode"`
+	Jobs []string `json:"jobs"`
+	Mode string   `json:"mode"`
 }
 
 type JobState struct {
@@ -52,6 +52,7 @@ type JobState struct {
 type Run struct {
 	ID         string     `json:"id"`
 	Mode       string     `json:"mode"`
+	JobIDs     []string   `json:"job_ids,omitempty"`
 	Categories []string   `json:"categories"`
 	Status     Status     `json:"status"`
 	StartedAt  time.Time  `json:"started_at"`
@@ -107,13 +108,19 @@ func (manager *Manager) Start(request StartRequest) error {
 	if err != nil {
 		return err
 	}
-	selected, err := backup.SelectedJobs(settings, request.Categories)
+	selected, err := backup.SelectedJobs(settings, request.Jobs)
 	if err != nil {
 		return err
 	}
 	selectedIDs := map[string]bool{}
+	selectedCategories := make([]string, 0, 2)
+	categorySeen := map[string]bool{}
 	for _, job := range selected {
 		selectedIDs[job.ID] = true
+		if !categorySeen[job.Category] {
+			selectedCategories = append(selectedCategories, job.Category)
+			categorySeen[job.Category] = true
+		}
 	}
 	now := manager.now()
 	runID := fmt.Sprintf("%s-%03d", now.UTC().Format("20060102T150405.000000000Z"), manager.sequence.Add(1))
@@ -141,7 +148,7 @@ func (manager *Manager) Start(request StartRequest) error {
 		jobCancels[job.ID] = jobCancel
 		jobDone[job.ID] = make(chan struct{})
 	}
-	manager.current = &Run{ID: runID, Mode: request.Mode, Categories: append([]string(nil), request.Categories...), Status: StatusRunning, StartedAt: now, Jobs: jobs}
+	manager.current = &Run{ID: runID, Mode: request.Mode, JobIDs: append([]string(nil), request.Jobs...), Categories: selectedCategories, Status: StatusRunning, StartedAt: now, Jobs: jobs}
 	manager.cancel = cancel
 	manager.done = make(chan struct{})
 	manager.jobCancels = jobCancels
@@ -406,6 +413,7 @@ func cloneRuns(runs []Run, now time.Time) []Run {
 
 func cloneRun(run Run, now time.Time) Run {
 	result := run
+	result.JobIDs = append([]string(nil), run.JobIDs...)
 	result.Categories = append([]string(nil), run.Categories...)
 	result.Jobs = append([]JobState(nil), run.Jobs...)
 	for index := range result.Jobs {

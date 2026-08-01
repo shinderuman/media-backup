@@ -3,7 +3,6 @@ package backup
 import (
 	"fmt"
 	"path/filepath"
-	"slices"
 
 	"media-backup/internal/config"
 	"media-backup/internal/process"
@@ -32,18 +31,28 @@ func Jobs(settings config.Settings) []Job {
 	}
 }
 
-func SelectedJobs(settings config.Settings, categories []string) ([]Job, error) {
-	if len(categories) == 0 {
-		return nil, fmt.Errorf("at least one category is required")
+func SelectedJobs(settings config.Settings, ids []string) ([]Job, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("at least one job is required")
 	}
-	for _, category := range categories {
-		if category != CategoryMusic && category != CategoryMovie {
-			return nil, fmt.Errorf("unsupported category %q", category)
+	jobs := Jobs(settings)
+	known := make(map[string]bool, len(jobs))
+	for _, job := range jobs {
+		known[job.ID] = true
+	}
+	selectedIDs := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !known[id] {
+			return nil, fmt.Errorf("unsupported job %q", id)
 		}
+		if selectedIDs[id] {
+			return nil, fmt.Errorf("duplicate job %q", id)
+		}
+		selectedIDs[id] = true
 	}
-	var selected []Job
-	for _, job := range Jobs(settings) {
-		if slices.Contains(categories, job.Category) {
+	selected := make([]Job, 0, len(ids))
+	for _, job := range jobs {
+		if selectedIDs[job.ID] {
 			selected = append(selected, job)
 		}
 	}

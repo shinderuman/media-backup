@@ -1,4 +1,4 @@
-import { canStopJob, controlsForSnapshot, formatBytes, formatDuration, resultSummary, statusLabels } from "./model.mjs";
+import { canStopJob, categorySelectionState, controlsForSnapshot, formatBytes, formatDuration, resultSummary, selectionSummary, statusLabels } from "./model.mjs";
 
 const fallbackJobs = [
   { id: "unknown-backup", name: "Unknown Album → Backup", category: "movie", destination: "Backup / Unknown Album" },
@@ -37,6 +37,7 @@ const elements = {
 };
 
 let snapshot = { ready: false, running: false, current: null, history: [] };
+const selectedJobIDs = new Set(fallbackJobs.map((job) => job.id));
 let activeLog = null;
 let activeJob = null;
 let logTimer = null;
@@ -56,8 +57,45 @@ function selectedMode() {
   return document.querySelector('input[name="run-mode"]:checked').value;
 }
 
-function selectedCategories() {
-  return [elements.music.checked ? "music" : null, elements.movie.checked ? "movie" : null].filter(Boolean);
+function selectedJobs() {
+  return fallbackJobs.filter((job) => selectedJobIDs.has(job.id));
+}
+
+function updateSnapshot(next) {
+  snapshot = next;
+  if (snapshot.running && snapshot.current) {
+    const activeIDs = snapshot.current.job_ids?.length
+      ? snapshot.current.job_ids
+      : snapshot.current.jobs.filter((job) => job.status !== "skipped").map((job) => job.id);
+    selectedJobIDs.clear();
+    for (const id of activeIDs) selectedJobIDs.add(id);
+  }
+}
+
+function syncCategoryControls(controls) {
+  for (const [input, category] of [[elements.music, "music"], [elements.movie, "movie"]]) {
+    const state = categorySelectionState(fallbackJobs, selectedJobIDs, category);
+    input.checked = state.checked;
+    input.indeterminate = state.indeterminate;
+    input.disabled = !controls.canChangeSelection;
+    input.nextElementSibling.textContent = `${input.dataset.label} ${state.selected}/${state.total}`;
+  }
+}
+
+function setCategorySelection(category, enabled) {
+  for (const job of fallbackJobs) {
+    if (job.category !== category) continue;
+    if (enabled) selectedJobIDs.add(job.id);
+    else selectedJobIDs.delete(job.id);
+  }
+  render();
+}
+
+function toggleJobSelection(id) {
+  if (snapshot.running) return;
+  if (selectedJobIDs.has(id)) selectedJobIDs.delete(id);
+  else selectedJobIDs.add(id);
+  render();
 }
 
 function updateModeWarning() {
@@ -72,6 +110,9 @@ function updateModeWarning() {
 function render() {
   const run = snapshot.current;
   const jobs = run?.jobs || fallbackJobs;
+  const controls = controlsForSnapshot(snapshot);
+  syncCategoryControls(controls);
+  document.querySelectorAll('input[name="run-mode"]').forEach((input) => { input.disabled = !controls.canChangeSelection; });
   elements.jobs.replaceChildren();
   for (const job of jobs) {
     const card = elements.template.content.firstElementChild.cloneNode(true);
@@ -96,6 +137,13 @@ function render() {
     const stopButton = card.querySelector(".job-stop");
     stopButton.hidden = !canStopJob(snapshot, job);
     stopButton.addEventListener("click", () => stopJob(run, job));
+    const selectionButton = card.querySelector(".job-selection");
+    const selected = selectedJobIDs.has(job.id);
+    selectionButton.setAttribute("aria-checked", String(selected));
+    selectionButton.setAttribute("aria-label", selected ? `${job.name}を同期対象から外す` : `${job.name}を同期対象にする`);
+    selectionButton.querySelector(".job-selection-label").textContent = selected ? "同期対象" : "対象外";
+    selectionButton.disabled = !controls.canChangeSelection;
+    selectionButton.addEventListener("click", () => toggleJobSelection(job.id));
     elements.jobs.append(card);
   }
 
@@ -108,9 +156,8 @@ function render() {
   document.querySelector("#overall-elapsed").textContent = elapsed === null ? "—" : formatDuration(elapsed);
   document.querySelector("#overall-result").textContent = resultSummary(run);
 
-  const controls = controlsForSnapshot(snapshot);
   elements.stop.disabled = !controls.canStopAll;
-  elements.review.disabled = !controls.canStart;
+  elements.review.disabled = !controls.canStart || selectedJobIDs.size === 0;
   elements.settingsButton.disabled = !controls.canChangeSettings;
   updateActiveJobControl();
   renderHistory();
@@ -146,15 +193,22 @@ function renderHistory() {
 
 function openReview() {
   elements.actionError.textContent = "";
-  const categories = selectedCategories();
-  if (!categories.length) {
-    elements.actionError.textContent = "MusicまたはMovieを1つ以上選択してください。";
+  const jobs = selectedJobs();
+  if (!jobs.length) {
+    elements.actionError.textContent = "同期するジョブを1つ以上選択してください。";
     return;
   }
   const sync = selectedMode() === "sync";
   elements.confirmContent.replaceChildren();
   const summary = document.createElement("p");
-  summary.textContent = `対象: ${categories.map((value) => value === "music" ? "Music" : "Movie").join(" / ")}（${categories.length * 3}ジョブ）`;
+  summary.textContent = `対象: ${selectionSummary(fallbackJobs, selectedJobIDs)}`;
+  const jobList = document.createElement("ul");
+  jobList.className = "confirm-jobs";
+  for (const job of jobs) {
+    const item = document.createElement("li");
+    item.textContent = job.name;
+    jobList.append(item);
+  }
   const warning = document.createElement("div");
   warning.className = `confirm-warning ${sync ? "is-sync" : ""}`;
   const strong = document.createElement("strong");
@@ -164,7 +218,7 @@ function openReview() {
     ? "rclone sync --size-only の完全ミラーです。同期先のファイル削除・上書きが伝播します。"
     : "削除・上書きを含む変更予定だけを確認し、保存先は変更しません。";
   warning.append(strong, detail);
-  elements.confirmContent.append(summary, warning);
+  elements.confirmContent.append(summary, jobList, warning);
   elements.start.className = `button ${sync ? "button-danger" : "button-primary"}`;
   elements.start.textContent = sync ? "通常同期を開始" : "Dry runを開始";
   elements.confirmDialog.showModal();
@@ -173,7 +227,7 @@ function openReview() {
 async function startRun() {
   elements.start.disabled = true;
   try {
-    snapshot = await api("/runs", { method: "POST", body: JSON.stringify({ categories: selectedCategories(), mode: selectedMode() }) });
+    updateSnapshot(await api("/runs", { method: "POST", body: JSON.stringify({ jobs: selectedJobs().map((job) => job.id), mode: selectedMode() }) }));
     elements.confirmDialog.close();
     render();
   } catch (error) {
@@ -187,7 +241,7 @@ async function stopRun() {
   if (!window.confirm("実行中のすべてのrcloneジョブへ停止要求を送ります。停止済みの部分状態は同期先に残ります。続行しますか？")) return;
   elements.stop.disabled = true;
   try {
-    snapshot = await api("/runs/stop", { method: "POST" });
+    updateSnapshot(await api("/runs/stop", { method: "POST" }));
     render();
   } catch (error) {
     elements.actionError.textContent = error.message;
@@ -199,7 +253,7 @@ async function stopJob(run, job) {
   if (!window.confirm(`「${job.name}」だけを停止します。ほかのジョブは継続します。続行しますか？`)) return;
   elements.actionError.textContent = "";
   try {
-    snapshot = await api(`/runs/${encodeURIComponent(run.id)}/jobs/${encodeURIComponent(job.id)}/stop`, { method: "POST" });
+    updateSnapshot(await api(`/runs/${encodeURIComponent(run.id)}/jobs/${encodeURIComponent(job.id)}/stop`, { method: "POST" }));
     render();
   } catch (error) {
     await refreshStatus();
@@ -277,7 +331,7 @@ function connectEvents() {
   const source = new EventSource("./api/events");
   source.onopen = refreshStatus;
   source.addEventListener("snapshot", (event) => {
-    snapshot = JSON.parse(event.data);
+    updateSnapshot(JSON.parse(event.data));
     elements.connection.textContent = "接続済み";
     elements.connection.dataset.state = "connected";
     render();
@@ -290,7 +344,7 @@ function connectEvents() {
 
 async function refreshStatus() {
   try {
-    snapshot = await api("/status", { cache: "no-store" });
+    updateSnapshot(await api("/status", { cache: "no-store" }));
     elements.connection.textContent = "接続済み";
     elements.connection.dataset.state = "connected";
     render();
@@ -301,6 +355,8 @@ async function refreshStatus() {
 }
 
 document.querySelectorAll('input[name="run-mode"]').forEach((input) => input.addEventListener("change", updateModeWarning));
+elements.music.addEventListener("change", () => setCategorySelection("music", elements.music.checked));
+elements.movie.addEventListener("change", () => setCategorySelection("movie", elements.movie.checked));
 elements.review.addEventListener("click", openReview);
 elements.start.addEventListener("click", startRun);
 elements.stop.addEventListener("click", stopRun);

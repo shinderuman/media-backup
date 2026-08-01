@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canStopJob, controlsForSnapshot, formatBytes, formatDuration, resultSummary, statusLabels } from "./model.mjs";
+import { canStopJob, categorySelectionState, controlsForSnapshot, formatBytes, formatDuration, resultSummary, selectionSummary, statusLabels } from "./model.mjs";
 
 test("formatBytes", () => {
   assert.equal(formatBytes(1024), "1.00 KiB");
@@ -20,8 +20,20 @@ test("resultSummary", () => {
 });
 
 test("controls follow the authoritative running flag", () => {
-	assert.deepEqual(controlsForSnapshot({ running: true }), { canStart: false, canStopAll: true, canChangeSettings: false });
-	assert.deepEqual(controlsForSnapshot({ running: false, current: { status: "success" } }), { canStart: true, canStopAll: false, canChangeSettings: true });
+  assert.deepEqual(controlsForSnapshot({ running: true }), { canStart: false, canStopAll: true, canChangeSettings: false, canChangeSelection: false });
+  assert.deepEqual(controlsForSnapshot({ running: false, current: { status: "success" } }), { canStart: true, canStopAll: false, canChangeSettings: true, canChangeSelection: true });
+});
+
+test("category selection reports full, partial, and empty states", () => {
+  const jobs = [
+    { id: "music-a", category: "music" },
+    { id: "music-b", category: "music" },
+    { id: "movie-a", category: "movie" },
+  ];
+  assert.deepEqual(categorySelectionState(jobs, ["music-a", "music-b"], "music"), { checked: true, indeterminate: false, selected: 2, total: 2 });
+  assert.deepEqual(categorySelectionState(jobs, ["music-a"], "music"), { checked: false, indeterminate: true, selected: 1, total: 2 });
+  assert.deepEqual(categorySelectionState(jobs, [], "music"), { checked: false, indeterminate: false, selected: 0, total: 2 });
+  assert.equal(selectionSummary(jobs, ["music-a", "movie-a"]), "Music 1/2 / Movie 1/1（2ジョブ）");
 });
 
 test("only active queued or running jobs can be stopped", () => {

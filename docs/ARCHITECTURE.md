@@ -12,7 +12,7 @@ Media BackupはLocal Web App Serverに登録する独立アプリであり、汎
 - `internal/webapi`: HTTP/SSE APIとUnix socket
 - `web`: CSP対応のHTML/CSS/JavaScript単一画面
 
-バックエンドがrclone子プロセスを所有する。HTTPからPID、実行ファイル、任意引数は受け取らない。開始要求はカテゴリと`dry-run`/`sync`の列挙値だけを受ける。
+バックエンドがrclone子プロセスを所有する。HTTPからPID、実行ファイル、任意引数は受け取らない。開始要求は定義済みのジョブIDと`dry-run`/`sync`の列挙値だけを受ける。
 
 ## 状態と再接続
 

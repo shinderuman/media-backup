@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -63,10 +64,10 @@ func waitFor(t *testing.T, check func() bool) {
 func TestManagerRunAndHistory(t *testing.T) {
 	runner := &fakeRunner{release: make(chan struct{})}
 	manager := newTestManager(t, runner)
-	if err := manager.Start(StartRequest{Categories: []string{backup.CategoryMusic}, Mode: "dry-run"}); err != nil {
+	if err := manager.Start(StartRequest{Jobs: []string{"music-backup", "music-nas", "music-s3"}, Mode: "dry-run"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Start(StartRequest{Categories: []string{backup.CategoryMovie}, Mode: "sync"}); err == nil {
+	if err := manager.Start(StartRequest{Jobs: []string{"unknown-backup"}, Mode: "sync"}); err == nil {
 		t.Fatal("duplicate run accepted")
 	}
 	waitFor(t, func() bool {
@@ -79,6 +80,9 @@ func TestManagerRunAndHistory(t *testing.T) {
 	snapshot := manager.Snapshot()
 	if snapshot.Current.Status != StatusSuccess || len(snapshot.History) != 1 {
 		t.Fatalf("snapshot = %#v", snapshot)
+	}
+	if len(snapshot.Current.JobIDs) != 3 || len(snapshot.Current.Categories) != 1 || snapshot.Current.Categories[0] != backup.CategoryMusic {
+		t.Fatalf("run selection = jobs %#v categories %#v", snapshot.Current.JobIDs, snapshot.Current.Categories)
 	}
 	selected := 0
 	for _, job := range snapshot.Current.Jobs {
@@ -95,10 +99,44 @@ func TestManagerRunAndHistory(t *testing.T) {
 	}
 }
 
+func TestManagerRunsOnlySelectedJobsAcrossCategories(t *testing.T) {
+	runner := &fakeRunner{release: make(chan struct{})}
+	manager := newTestManager(t, runner)
+	if err := manager.Start(StartRequest{Jobs: []string{"unknown-nas", "music-s3"}, Mode: "dry-run"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		runner.mu.Lock()
+		defer runner.mu.Unlock()
+		return len(runner.started) == 2
+	})
+	runner.mu.Lock()
+	started := append([]string(nil), runner.started...)
+	runner.mu.Unlock()
+	if !slices.Contains(started, "unknown-nas") || !slices.Contains(started, "music-s3") {
+		t.Fatalf("started jobs = %#v", started)
+	}
+	close(runner.release)
+	waitFor(t, func() bool { return !manager.Snapshot().Running })
+	snapshot := manager.Snapshot()
+	success, skipped := 0, 0
+	for _, job := range snapshot.Current.Jobs {
+		switch job.Status {
+		case StatusSuccess:
+			success++
+		case StatusSkipped:
+			skipped++
+		}
+	}
+	if success != 2 || skipped != 4 || len(snapshot.Current.Categories) != 2 {
+		t.Fatalf("selection result = success %d skipped %d categories %#v", success, skipped, snapshot.Current.Categories)
+	}
+}
+
 func TestManagerStop(t *testing.T) {
 	runner := &fakeRunner{release: make(chan struct{})}
 	manager := newTestManager(t, runner)
-	if err := manager.Start(StartRequest{Categories: []string{backup.CategoryMovie}, Mode: "sync"}); err != nil {
+	if err := manager.Start(StartRequest{Jobs: []string{"unknown-backup", "unknown-nas", "unknown-s3"}, Mode: "sync"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
@@ -122,7 +160,7 @@ func TestManagerStop(t *testing.T) {
 func TestManagerStopJob(t *testing.T) {
 	runner := &fakeRunner{release: make(chan struct{})}
 	manager := newTestManager(t, runner)
-	if err := manager.Start(StartRequest{Categories: []string{backup.CategoryMovie}, Mode: "sync"}); err != nil {
+	if err := manager.Start(StartRequest{Jobs: []string{"unknown-backup", "unknown-nas", "unknown-s3"}, Mode: "sync"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
@@ -167,7 +205,7 @@ func TestManagerShutdown(t *testing.T) {
 	if err := manager.Shutdown(context.Background()); err != nil {
 		t.Fatalf("idle Shutdown() = %v", err)
 	}
-	if err := manager.Start(StartRequest{Categories: []string{backup.CategoryMusic}, Mode: "dry-run"}); err != nil {
+	if err := manager.Start(StartRequest{Jobs: []string{"music-backup"}, Mode: "dry-run"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return manager.Running() })
@@ -191,13 +229,16 @@ func TestManagerValidationAndFailures(t *testing.T) {
 	}
 	runner := &fakeRunner{release: make(chan struct{}), err: errors.New("failed")}
 	manager := newTestManager(t, runner)
-	if err := manager.Start(StartRequest{Categories: []string{backup.CategoryMusic}, Mode: "bad"}); err == nil {
+	if err := manager.Start(StartRequest{Jobs: []string{"music-backup"}, Mode: "bad"}); err == nil {
 		t.Fatal("invalid mode accepted")
+	}
+	if err := manager.Start(StartRequest{Mode: "sync"}); err == nil {
+		t.Fatal("empty job selection accepted")
 	}
 	if _, err := manager.Log("bad", "bad"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Log() error = %v", err)
 	}
-	if err := manager.Start(StartRequest{Categories: []string{backup.CategoryMusic}, Mode: "sync"}); err != nil {
+	if err := manager.Start(StartRequest{Jobs: []string{"music-backup"}, Mode: "sync"}); err != nil {
 		t.Fatal(err)
 	}
 	close(runner.release)

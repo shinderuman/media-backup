@@ -98,8 +98,8 @@ func TestStatusAndControls(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"ready":true`) {
 		t.Fatalf("status = %d %s", response.Code, response.Body.String())
 	}
-	response = request(t, handler, http.MethodPost, "/api/runs", runmanager.StartRequest{Categories: []string{"music"}, Mode: "dry-run"})
-	if response.Code != http.StatusAccepted || runs.request.Mode != "dry-run" {
+	response = request(t, handler, http.MethodPost, "/api/runs", runmanager.StartRequest{Jobs: []string{"music-nas"}, Mode: "dry-run"})
+	if response.Code != http.StatusAccepted || runs.request.Mode != "dry-run" || len(runs.request.Jobs) != 1 || runs.request.Jobs[0] != "music-nas" {
 		t.Fatalf("start = %d %#v", response.Code, runs.request)
 	}
 	response = request(t, handler, http.MethodPost, "/api/runs/stop", nil)
@@ -116,7 +116,7 @@ func TestStructuredErrors(t *testing.T) {
 	handler, runs, _ := testHandler(t)
 	runs.startErr = errors.New("active")
 	runs.snapshot.Running = true
-	response := request(t, handler, http.MethodPost, "/api/runs", map[string]any{"mode": "dry-run", "categories": []string{"music"}})
+	response := request(t, handler, http.MethodPost, "/api/runs", map[string]any{"mode": "dry-run", "jobs": []string{"music-nas"}})
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "start_failed") {
 		t.Fatalf("start = %d %s", response.Code, response.Body.String())
 	}

@@ -46,9 +46,31 @@ export function resultSummary(run) {
 
 export function controlsForSnapshot(snapshot) {
   const running = snapshot?.running === true;
-  return { canStart: !running, canStopAll: running, canChangeSettings: !running };
+  return { canStart: !running, canStopAll: running, canChangeSettings: !running, canChangeSelection: !running };
 }
 
 export function canStopJob(snapshot, job) {
   return snapshot?.running === true && (job?.status === "queued" || job?.status === "running");
+}
+
+export function categorySelectionState(jobs, selectedIDs, category) {
+  const selected = new Set(selectedIDs);
+  const categoryJobs = jobs.filter((job) => job.category === category);
+  const selectedCount = categoryJobs.filter((job) => selected.has(job.id)).length;
+  return {
+    checked: categoryJobs.length > 0 && selectedCount === categoryJobs.length,
+    indeterminate: selectedCount > 0 && selectedCount < categoryJobs.length,
+    selected: selectedCount,
+    total: categoryJobs.length,
+  };
+}
+
+export function selectionSummary(jobs, selectedIDs) {
+  const selected = new Set(selectedIDs);
+  const labels = { music: "Music", movie: "Movie" };
+  const parts = ["music", "movie"].map((category) => {
+    const state = categorySelectionState(jobs, selected, category);
+    return `${labels[category]} ${state.selected}/${state.total}`;
+  });
+  return `${parts.join(" / ")}（${selected.size}ジョブ）`;
 }

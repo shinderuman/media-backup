@@ -17,11 +17,17 @@ type Progress struct {
 	ETASeconds       int64   `json:"eta_seconds"`
 }
 
-var statsPattern = regexp.MustCompile(`(?i)Transferred:\s*([0-9.]+\s*[kmgtpe]?i?B)\s*/\s*([0-9.]+\s*[kmgtpe]?i?B),\s*([0-9.]+)%,\s*([0-9.]+\s*[kmgtpe]?i?B)/s,\s*ETA\s*([^,\s]+)`)
+// rclone --stats-one-line emits lines like
+// "2026/08/23 02:47:46 NOTICE:     8.109 MiB / 180 MiB, 5%, 4.109 MiB/s, ETA 41s (xfr#0/6)".
+// Percent and ETA are "-" while the totals are still unknown.
+var statsPattern = regexp.MustCompile(`(?i)([0-9.]+\s*[kmgtpe]?i?b)\s*/\s*([0-9.]+\s*[kmgtpe]?i?b),\s*(\d+%|-),\s*([0-9.]+\s*[kmgtpe]?i?b)/s,\s*ETA\s*((?:\d+(?:ms|[ywdhms]))+|-)`)
 
 func ParseProgress(line string) (Progress, bool) {
 	match := statsPattern.FindStringSubmatch(strings.ReplaceAll(line, "\r", ""))
 	if match == nil {
+		return Progress{}, false
+	}
+	if match[3] == "-" {
 		return Progress{}, false
 	}
 	transferred, ok := parseBytes(match[1])
@@ -29,10 +35,10 @@ func ParseProgress(line string) (Progress, bool) {
 		return Progress{}, false
 	}
 	total, ok := parseBytes(match[2])
-	if !ok {
+	if !ok || total <= 0 {
 		return Progress{}, false
 	}
-	percent, err := strconv.ParseFloat(match[3], 64)
+	percent, err := strconv.ParseFloat(strings.TrimSuffix(match[3], "%"), 64)
 	if err != nil {
 		return Progress{}, false
 	}
@@ -87,7 +93,7 @@ func parseBytes(value string) (int64, bool) {
 		return 0, false
 	}
 	unit := strings.ToUpper(strings.TrimSpace(value[index:]))
-	multipliers := map[string]float64{"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40}
+	multipliers := map[string]float64{"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40, "PIB": 1 << 50, "EIB": 1 << 60}
 	multiplier, ok := multipliers[unit]
 	if !ok {
 		return 0, false
@@ -100,27 +106,30 @@ func parseDurationSeconds(value string) int64 {
 		return 0
 	}
 	var total int64
-	number := ""
-	for _, character := range value {
-		if character >= '0' && character <= '9' {
-			number += string(character)
-			continue
+	for index := 0; index < len(value); {
+		start := index
+		for index < len(value) && value[index] >= '0' && value[index] <= '9' {
+			index++
 		}
-		amount, err := strconv.ParseInt(number, 10, 64)
+		amount, err := strconv.ParseInt(value[start:index], 10, 64)
 		if err != nil {
 			return 0
 		}
-		switch character {
-		case 'h':
-			total += amount * 3600
-		case 'm':
-			total += amount * 60
-		case 's':
-			total += amount
-		default:
+		unitStart := index
+		for index < len(value) && (value[index] < '0' || value[index] > '9') {
+			index++
+		}
+		seconds, ok := durationUnitSeconds(value[unitStart:index])
+		if !ok {
 			return 0
 		}
-		number = ""
+		total += amount * seconds
 	}
 	return total
+}
+
+func durationUnitSeconds(unit string) (int64, bool) {
+	units := map[string]int64{"ms": 0, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400, "y": 365 * 86400}
+	seconds, ok := units[unit]
+	return seconds, ok
 }

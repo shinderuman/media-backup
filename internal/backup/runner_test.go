@@ -21,7 +21,7 @@ type recordingExecutor struct {
 func (executor *recordingExecutor) Run(_ context.Context, invocation process.Invocation, output io.Writer) error {
 	executor.invocations = append(executor.invocations, invocation)
 	if output != nil {
-		_, _ = io.WriteString(output, "Transferred: 1 MiB / 2 MiB, 50%, 1 MiB/s, ETA 1s\n")
+		_, _ = io.WriteString(output, "2026/08/23 02:45:44 NOTICE:    20.027 MiB / 60 MiB, 33%, 10.027 MiB/s, ETA 3s\n")
 	}
 	return executor.err
 }
@@ -31,11 +31,18 @@ func TestRunnerJobs(t *testing.T) {
 	for _, id := range []string{"unknown-backup", "unknown-nas", "unknown-s3", "music-backup", "music-s3"} {
 		executor := &recordingExecutor{}
 		var log bytes.Buffer
-		if err := (Runner{Executor: executor}).Run(context.Background(), settings, id, true, &log, nil); err != nil {
+		var updates []Progress
+		update := func(progress Progress) {
+			updates = append(updates, progress)
+		}
+		if err := (Runner{Executor: executor}).Run(context.Background(), settings, id, true, &log, update); err != nil {
 			t.Fatalf("Run(%s) = %v", id, err)
 		}
 		if len(executor.invocations) != 1 || !slices.Contains(executor.invocations[0].Args, "--dry-run") {
 			t.Fatalf("Run(%s) invocations = %#v", id, executor.invocations)
+		}
+		if len(updates) != 1 || updates[0].Percent != 33 || updates[0].TotalBytes != 62914560 {
+			t.Fatalf("Run(%s) updates = %#v", id, updates)
 		}
 	}
 	if err := (Runner{Executor: &recordingExecutor{}}).Run(context.Background(), settings, "bad", false, io.Discard, nil); err == nil {

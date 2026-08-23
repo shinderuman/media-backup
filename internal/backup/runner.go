@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"time"
 
 	"media-backup/internal/config"
 	"media-backup/internal/process"
@@ -13,13 +14,14 @@ import (
 
 type Runner struct {
 	Executor process.Executor
+	Now      func() time.Time
 }
 
 func (runner Runner) Run(ctx context.Context, settings config.Settings, jobID string, dryRun bool, log io.Writer, update func(Progress)) error {
 	if runner.Executor == nil {
 		return errors.New("executor is required")
 	}
-	progressLog := ProgressWriter(log, update)
+	progressLog := ProgressWriter(log, update, runner.clock())
 	run := func(invocation process.Invocation) error {
 		fmt.Fprintf(log, "$ rclone %s\n", formatArgs(invocation.Args))
 		return runner.Executor.Run(ctx, invocation, progressLog)
@@ -99,6 +101,13 @@ func (runner Runner) runMusicNAS(
 		update(Progress{Percent: 100})
 	}
 	return WriteCaseMap(mapPath, entries)
+}
+
+func (runner Runner) clock() func() time.Time {
+	if runner.Now != nil {
+		return runner.Now
+	}
+	return time.Now
 }
 
 func formatArgs(args []string) string {

@@ -75,6 +75,19 @@ func TestManagerRunAndHistory(t *testing.T) {
 		defer runner.mu.Unlock()
 		return len(runner.started) == 3
 	})
+	running := 0
+	for _, job := range manager.Snapshot().Current.Jobs {
+		if job.Status != StatusRunning {
+			continue
+		}
+		running++
+		if job.Progress != 50 || job.Transferred != 5 || job.Speed != 2 || job.ETASeconds != 3 {
+			t.Fatalf("job %q propagated metrics = %#v", job.ID, job)
+		}
+	}
+	if running != 3 {
+		t.Fatalf("running jobs = %d", running)
+	}
 	close(runner.release)
 	waitFor(t, func() bool { return !manager.Snapshot().Running })
 	snapshot := manager.Snapshot()

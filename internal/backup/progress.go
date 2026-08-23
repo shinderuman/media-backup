@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Progress struct {
@@ -49,15 +50,21 @@ func ParseProgress(line string) (Progress, bool) {
 	return Progress{Percent: percent, TransferredBytes: transferred, TotalBytes: total, SpeedBytes: float64(speed), ETASeconds: parseDurationSeconds(match[5])}, true
 }
 
-func ProgressWriter(destination io.Writer, update func(Progress)) io.Writer {
-	return &progressWriter{destination: destination, update: update}
+func ProgressWriter(destination io.Writer, update func(Progress), now func() time.Time) *progressWriter {
+	return &progressWriter{destination: destination, update: update, now: now}
 }
 
 type progressWriter struct {
-	destination io.Writer
-	update      func(Progress)
-	mu          sync.Mutex
-	buffer      []byte
+	destination     io.Writer
+	update          func(Progress)
+	now             func() time.Time
+	mu              sync.Mutex
+	buffer          []byte
+	baseTime        time.Time
+	baseTransferred int64
+	lastTransferred int64
+	derivedSpeed    float64
+	derivedETA      int64
 }
 
 func (writer *progressWriter) Write(contents []byte) (int, error) {
@@ -73,10 +80,58 @@ func (writer *progressWriter) Write(contents []byte) (int, error) {
 		line := string(writer.buffer[:index])
 		writer.buffer = writer.buffer[index+1:]
 		if progress, ok := ParseProgress(line); ok && writer.update != nil {
-			writer.update(progress)
+			writer.update(writer.complement(progress))
 		}
 	}
 	return written, err
+}
+
+// rclone APFS clonefile server-side copies credit whole-file bytes only when
+// the copy call returns, so every stats line during a large copy reports
+// "0 B/s, ETA -" while transferred bytes stay frozen between completions
+// (median 7s, p95 36s, up to 161s in production runs). For such lines the
+// writer derives a cumulative effective speed: the byte increase since the
+// epoch's first stats sample divided by the elapsed time up to the latest
+// increase, so single-file event speeds cannot swing the display. Speed and
+// ETA are recomputed only when transferred bytes increase; quiet stats lines
+// return both stored values verbatim, immune to the TotalBytes revisions
+// rclone emits while it is still listing. Nothing expires on a timer, and
+// counter resets, completion, and rclone-reported speeds clear the derived
+// values.
+func (writer *progressWriter) complement(progress Progress) Progress {
+	now := writer.now()
+	if writer.baseTime.IsZero() || progress.TransferredBytes < writer.lastTransferred || progress.Percent >= 100 || progress.SpeedBytes > 0 || progress.ETASeconds > 0 {
+		writer.resetEpoch(progress, now)
+		return progress
+	}
+	if progress.TransferredBytes > writer.lastTransferred && now.After(writer.baseTime) {
+		writer.derivedSpeed = float64(progress.TransferredBytes-writer.baseTransferred) / now.Sub(writer.baseTime).Seconds()
+		writer.derivedETA = etaSeconds(progress, writer.derivedSpeed)
+		writer.lastTransferred = progress.TransferredBytes
+		progress.SpeedBytes = writer.derivedSpeed
+		progress.ETASeconds = writer.derivedETA
+		return progress
+	}
+	if writer.derivedSpeed > 0 {
+		progress.SpeedBytes = writer.derivedSpeed
+		progress.ETASeconds = writer.derivedETA
+	}
+	return progress
+}
+
+func (writer *progressWriter) resetEpoch(progress Progress, now time.Time) {
+	writer.baseTime = now
+	writer.baseTransferred = progress.TransferredBytes
+	writer.lastTransferred = progress.TransferredBytes
+	writer.derivedSpeed = 0
+	writer.derivedETA = 0
+}
+
+func etaSeconds(progress Progress, speed float64) int64 {
+	if speed <= 0 || progress.TotalBytes <= 0 || progress.TransferredBytes >= progress.TotalBytes {
+		return 0
+	}
+	return int64(float64(progress.TotalBytes-progress.TransferredBytes) / speed)
 }
 
 func parseBytes(value string) (int64, bool) {

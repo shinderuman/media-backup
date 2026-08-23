@@ -1,4 +1,4 @@
-import { canStopJob, categorySelectionState, controlsForSnapshot, formatBytes, formatDuration, resultSummary, selectionSummary, statusLabels } from "./model.mjs";
+import { canStopJob, categorySelectionState, controlsForSnapshot, createElapsedTicker, elapsedSeconds, formatBytes, formatDuration, metricDisplay, resultSummary, selectionSummary, statusLabels } from "./model.mjs";
 
 const fallbackJobs = [
   { id: "unknown-backup", name: "Unknown Album → Backup", category: "movie", destination: "Backup / Unknown Album" },
@@ -34,10 +34,13 @@ const elements = {
   settingsForm: document.querySelector("#settings-form"),
   settingsError: document.querySelector("#settings-error"),
   history: document.querySelector("#history-list"),
+  overallElapsed: document.querySelector("#overall-elapsed"),
 };
 
 let snapshot = { ready: false, running: false, current: null, history: [] };
 const selectedJobIDs = new Set(fallbackJobs.map((job) => job.id));
+let metricCache = new Map();
+const startElapsedTicker = createElapsedTicker(updateElapsedDisplays);
 let activeLog = null;
 let activeJob = null;
 let logTimer = null;
@@ -114,6 +117,7 @@ function render() {
   syncCategoryControls(controls);
   document.querySelectorAll('input[name="run-mode"]').forEach((input) => { input.disabled = !controls.canChangeSelection; });
   elements.jobs.replaceChildren();
+  const nextMetricCache = new Map();
   for (const job of jobs) {
     const card = elements.template.content.firstElementChild.cloneNode(true);
     card.dataset.status = job.status;
@@ -124,12 +128,11 @@ function render() {
     const progress = Math.max(0, Math.min(100, job.progress || 0));
     card.querySelector(".progress-fill").style.width = `${progress}%`;
     card.querySelector(".job-percent").textContent = `${progress.toFixed(progress % 1 ? 1 : 0)}%`;
-    card.querySelector(".metric-transfer").textContent = job.total_bytes
-      ? `${formatBytes(job.transferred_bytes)} / ${formatBytes(job.total_bytes)}`
-      : formatBytes(job.transferred_bytes);
-    card.querySelector(".metric-speed").textContent = formatBytes(job.speed_bytes_per_second, true);
-    card.querySelector(".metric-eta").textContent = job.eta_seconds ? formatDuration(job.eta_seconds) : "—";
-    card.querySelector(".metric-elapsed").textContent = formatDuration(job.elapsed_seconds || 0);
+    const metrics = metricDisplay(metricCache.get(job.id), run, job);
+    if (metrics.cache) nextMetricCache.set(job.id, metrics.cache);
+    card.querySelector(".metric-transfer").textContent = metrics.transfer;
+    card.querySelector(".metric-speed").textContent = metrics.speed;
+    card.querySelector(".metric-eta").textContent = metrics.eta;
     const error = card.querySelector(".job-error");
     error.textContent = job.error || "";
     error.hidden = !job.error;
@@ -146,21 +149,32 @@ function render() {
     selectionButton.addEventListener("click", () => toggleJobSelection(job.id));
     elements.jobs.append(card);
   }
+  metricCache = nextMetricCache;
 
   const overallStatus = document.querySelector("#overall-status");
   overallStatus.textContent = run ? statusLabels[run.status] || run.status : "未実行";
   overallStatus.dataset.status = run?.status || "idle";
   document.querySelector("#overall-mode").textContent = run ? (run.mode === "dry-run" ? "Dry run" : "通常同期") : "—";
   document.querySelector("#overall-started").textContent = run ? new Date(run.started_at).toLocaleString("ja-JP") : "—";
-  const elapsed = run ? Math.max(0, Math.floor((new Date(run.finished_at || Date.now()) - new Date(run.started_at)) / 1000)) : null;
-  document.querySelector("#overall-elapsed").textContent = elapsed === null ? "—" : formatDuration(elapsed);
   document.querySelector("#overall-result").textContent = resultSummary(run);
+  updateElapsedDisplays();
 
   elements.stop.disabled = !controls.canStopAll;
   elements.review.disabled = !controls.canStart || selectedJobIDs.size === 0;
   elements.settingsButton.disabled = !controls.canChangeSettings;
   updateActiveJobControl();
   renderHistory();
+}
+
+function updateElapsedDisplays() {
+  const run = snapshot.current;
+  const jobs = run?.jobs || fallbackJobs;
+  const cards = elements.jobs.children;
+  for (const [index, job] of jobs.entries()) {
+    const cell = cards[index]?.querySelector(".metric-elapsed");
+    if (cell) cell.textContent = formatDuration(elapsedSeconds(job));
+  }
+  elements.overallElapsed.textContent = run ? formatDuration(elapsedSeconds(run)) : "—";
 }
 
 function renderHistory() {
@@ -371,3 +385,4 @@ render();
 refreshStatus();
 connectEvents();
 setInterval(refreshStatus, 5000);
+startElapsedTicker();

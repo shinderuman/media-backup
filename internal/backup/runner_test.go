@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"media-backup/internal/config"
 	"media-backup/internal/process"
@@ -25,6 +26,27 @@ func (executor *recordingExecutor) Run(_ context.Context, invocation process.Inv
 	}
 	return executor.err
 }
+
+type clonefileExecutor struct {
+	invocations []process.Invocation
+	lines       []string
+	interval    time.Duration
+	current     time.Time
+}
+
+func (executor *clonefileExecutor) Run(_ context.Context, invocation process.Invocation, output io.Writer) error {
+	executor.invocations = append(executor.invocations, invocation)
+	if output == nil {
+		return nil
+	}
+	for _, line := range executor.lines {
+		_, _ = io.WriteString(output, line)
+		executor.current = executor.current.Add(executor.interval)
+	}
+	return nil
+}
+
+func (executor *clonefileExecutor) clock() time.Time { return executor.current }
 
 func TestRunnerJobs(t *testing.T) {
 	settings := testSettings()
@@ -47,6 +69,40 @@ func TestRunnerJobs(t *testing.T) {
 	}
 	if err := (Runner{Executor: &recordingExecutor{}}).Run(context.Background(), settings, "bad", false, io.Discard, nil); err == nil {
 		t.Fatal("unknown job accepted")
+	}
+}
+
+func TestRunnerDerivesSpeedAndETAForClonefileProgress(t *testing.T) {
+	executor := &clonefileExecutor{
+		lines: []string{
+			"2026/08/23 02:45:43 NOTICE:    10 MiB / 60 MiB, 16%, 0 B/s, ETA -\n",
+			"2026/08/23 02:45:45 NOTICE:    30 MiB / 60 MiB, 50%, 0 B/s, ETA -\n",
+			"2026/08/23 02:45:46 NOTICE:    30 MiB / 60 MiB, 50%, 0 B/s, ETA -\n",
+			"2026/08/23 02:45:53 NOTICE:    50 MiB / 60 MiB, 83%, 0 B/s, ETA -\n",
+		},
+		interval: 2 * time.Second,
+		current:  time.Unix(0, 0),
+	}
+	var updates []Progress
+	update := func(progress Progress) {
+		updates = append(updates, progress)
+	}
+	if err := (Runner{Executor: executor, Now: executor.clock}).Run(context.Background(), testSettings(), "music-backup", true, io.Discard, update); err != nil {
+		t.Fatalf("Run() = %v", err)
+	}
+	want := []Progress{
+		{Percent: 16, TransferredBytes: 10485760, TotalBytes: 62914560},
+		{Percent: 50, TransferredBytes: 31457280, TotalBytes: 62914560, SpeedBytes: 10485760, ETASeconds: 3},
+		{Percent: 50, TransferredBytes: 31457280, TotalBytes: 62914560, SpeedBytes: 10485760, ETASeconds: 3},
+		{Percent: 83, TransferredBytes: 52428800, TotalBytes: 62914560, SpeedBytes: float64(40<<20) / 6, ETASeconds: 1},
+	}
+	if len(updates) != len(want) {
+		t.Fatalf("updates = %#v", updates)
+	}
+	for index := range want {
+		if updates[index] != want[index] {
+			t.Fatalf("updates[%d] = %#v, want %#v", index, updates[index], want[index])
+		}
 	}
 }
 

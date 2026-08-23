@@ -32,6 +32,60 @@ export function formatDuration(seconds) {
   return `${remainder}s`;
 }
 
+export const elapsedTickMilliseconds = 1000;
+
+const terminalJobStatuses = new Set(["success", "failed", "stopped", "skipped"]);
+
+// The API serializes unset time.Time fields as the Go zero time instead of omitting them.
+const goZeroTimeMilliseconds = Date.parse("0001-01-01T00:00:00Z");
+
+const parseTimestamp = (value) => {
+  const parsed = value ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) && parsed > goZeroTimeMilliseconds ? parsed : null;
+};
+
+const snapshotElapsed = (record) => {
+  const seconds = record?.elapsed_seconds;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+};
+
+export function elapsedSeconds(record, now = Date.now()) {
+  const started = parseTimestamp(record?.started_at);
+  if (started === null) return snapshotElapsed(record);
+  const finished = parseTimestamp(record?.finished_at);
+  if (finished !== null && finished >= started) return Math.max(0, Math.floor((finished - started) / 1000));
+  if (terminalJobStatuses.has(record.status)) return snapshotElapsed(record);
+  return Math.max(0, Math.floor((now - started) / 1000));
+}
+
+export function metricDisplay(cached, run, job) {
+  const runID = run?.id ?? null;
+  const reusable = cached
+    && cached.run === runID
+    && cached.job === job.id
+    && !terminalJobStatuses.has(job.status)
+    && job.transferred_bytes === cached.transferred;
+  if (reusable) return { transfer: cached.transfer, speed: cached.speed, eta: cached.eta, cache: cached };
+  const display = {
+    transfer: job.total_bytes ? `${formatBytes(job.transferred_bytes)} / ${formatBytes(job.total_bytes)}` : formatBytes(job.transferred_bytes),
+    speed: formatBytes(job.speed_bytes_per_second, true),
+    eta: job.eta_seconds ? formatDuration(job.eta_seconds) : "—",
+  };
+  const cache = terminalJobStatuses.has(job.status)
+    ? null
+    : { run: runID, job: job.id, transferred: job.transferred_bytes, ...display };
+  return { ...display, cache };
+}
+
+export function createElapsedTicker(tick, setIntervalFn = setInterval) {
+  let timer = null;
+  return () => {
+    if (timer !== null) return timer;
+    timer = setIntervalFn(tick, elapsedTickMilliseconds);
+    return timer;
+  };
+}
+
 export function resultSummary(run) {
   if (!run) return "—";
   const selected = run.jobs.filter((job) => job.status !== "skipped");
